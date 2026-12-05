@@ -27,6 +27,7 @@ from app.services.profile_service import get_profile
 from app.services.scheme_service import public_scheme_query
 
 from app.services.eligibility_service import (
+    get_rule_set,
     evaluate_eligibility,
 )
 
@@ -39,10 +40,6 @@ router = APIRouter(
     tags=["Eligibility Checker"],
 )
 
-
-# ==========================================
-# ADDITIONAL CITIZEN ANSWERS
-# ==========================================
 
 class EligibilityAnswers(BaseModel):
 
@@ -61,7 +58,7 @@ class EligibilityAnswers(BaseModel):
 
 
 # ==========================================
-# CHECK ELIGIBILITY
+# DYNAMIC ELIGIBILITY CHECKER
 # ==========================================
 
 @router.post("/{scheme_id}")
@@ -97,24 +94,48 @@ def check_eligibility(
 
         scheme = response.data[0]
 
+        # Load authenticated citizen profile
+
         user_id = current_user["user_id"]
 
         profile = get_profile(user_id) or {}
 
+        # Load dynamic database rules
+
+        rule_set = get_rule_set(scheme_id)
+
+        # Evaluate eligibility
+
         result = evaluate_eligibility(
+
             scheme_id=scheme_id,
+
             profile=profile,
+
             answers=answers.model_dump(),
+
+            rule_set=rule_set,
+
         )
 
         return {
+
             "success": True,
+
             "scheme_name": scheme["name"],
+
             "official_url": scheme["official_url"],
+
             "eligibility": result,
+
         }
 
-    except (APIError, HTTPError, RuntimeError) as exc:
+    except (
+        APIError,
+        HTTPError,
+        RuntimeError,
+        ValueError,
+    ) as exc:
 
         logger.error(
             "Eligibility service failed: %s",
