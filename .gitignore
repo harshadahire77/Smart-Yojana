@@ -1,0 +1,52 @@
+
+# Environment variables and API keys
+.env
+.env.*
+!.env.example
+
+# Frontend dependencies
+node_modules/
+dist/
+build/
+.vite/
+coverage/
+
+# Python virtual environments
+venv/
+.venv/
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# AI and ML generated files
+*.pkl
+*.joblib
+*.pt
+*.pth
+*.onnx
+.cache/
+.ipynb_checkpoints/
+
+# Private data
+*.pem
+*.key
+datasets/private/
+datasets/raw/
+logs/
+*.log
+
+# IDE and operating system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Temporary backup files
+frontend-src-backup/
+index-backup.html
+*.bak
