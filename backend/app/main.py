@@ -3,10 +3,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import ALLOWED_ORIGINS
+
 from app.routes.auth import router as auth_router
+from app.routes.profile import router as profile_router
 
-
-# FastAPI application
 
 app = FastAPI(
     title="Smart Yojana API",
@@ -18,7 +18,7 @@ app = FastAPI(
 )
 
 
-# CORS configuration
+# CORS Middleware
 
 app.add_middleware(
     CORSMiddleware,
@@ -29,15 +29,17 @@ app.add_middleware(
 )
 
 
-# Register authentication router
+# Register API routers
 
 app.include_router(auth_router)
+app.include_router(profile_router)
 
 
 # Root endpoint
 
 @app.get("/", tags=["General"])
 def root():
+
     return {
         "project": "Smart Yojana",
         "track": "Glass Wall - GovTech",
@@ -47,10 +49,11 @@ def root():
     }
 
 
-# Backend health check
+# Health check endpoint
 
 @app.get("/api/health", tags=["Health"])
 def health_check():
+
     return {
         "status": "healthy",
         "service": "Smart Yojana Backend",
