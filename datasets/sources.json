@@ -1,0 +1,52 @@
+
+[
+  {
+    "id": "myscheme",
+    "name": "myScheme",
+    "url": "https://www.myscheme.gov.in/",
+    "purpose": "Central and state government scheme discovery",
+    "scope": "national",
+    "integration_type": "authorized_api"
+  },
+  {
+    "id": "nsp",
+    "name": "National Scholarship Portal",
+    "url": "https://scholarships.gov.in/",
+    "purpose": "Educational scholarships",
+    "scope": "national",
+    "integration_type": "official_guidelines"
+  },
+  {
+    "id": "mahadbt",
+    "name": "MahaDBT",
+    "url": "https://mahadbt.maharashtra.gov.in/",
+    "purpose": "Maharashtra government schemes",
+    "scope": "state",
+    "state": "Maharashtra",
+    "integration_type": "reviewed_import"
+  },
+  {
+    "id": "pm-kisan",
+    "name": "PM-KISAN",
+    "url": "https://pmkisan.gov.in/",
+    "purpose": "Agricultural schemes and farmer support",
+    "scope": "national",
+    "integration_type": "official_guidelines"
+  },
+  {
+    "id": "pm-vishwakarma",
+    "name": "PM Vishwakarma",
+    "url": "https://pmvishwakarma.gov.in/",
+    "purpose": "Artisan and employment assistance",
+    "scope": "national",
+    "integration_type": "official_guidelines"
+  },
+  {
+    "id": "data-gov-in",
+    "name": "Open Government Data",
+    "url": "https://data.gov.in/",
+    "purpose": "Government datasets and statistics",
+    "scope": "national",
+    "integration_type": "rest_api"
+  }
+]
