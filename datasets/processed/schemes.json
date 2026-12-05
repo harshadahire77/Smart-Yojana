@@ -1,0 +1,41 @@
+
+[
+  {
+    "id": "mh-post-matric-scholarship-sc",
+    "name": "Government of India Post-Matric Scholarship - SC",
+    "description": "Financial assistance for eligible Scheduled Caste and Neo-Buddhist students pursuing post-matric education in Maharashtra.",
+    "category": "Education",
+    "department": "Social Justice and Special Assistance Department",
+    "scope": "state",
+    "state": "Maharashtra",
+    "benefits": "Tuition fee, examination fee and maintenance allowance assistance subject to scheme conditions.",
+    "official_url": "https://mahadbt.maharashtra.gov.in/",
+    "application_url": "https://mahadbt.maharashtra.gov.in/",
+    "sources": [
+      {
+        "data_source_id": "mahadbt",
+        "source_name": "MahaDBT - Government of India Post-Matric Scholarship",
+        "source_url": "https://mahadbt.maharashtra.gov.in/SchemeData/SchemeData?str=E9DDFA703C38E51ACE99921E698B1EE85995B38445F14746E1B0DD7E66FFF88B"
+      }
+    ]
+  },
+  {
+    "id": "mh-post-matric-scholarship-st",
+    "name": "Government of India Post-Matric Scholarship - ST",
+    "description": "Educational assistance for eligible Scheduled Tribe students pursuing post-matric studies.",
+    "category": "Education",
+    "department": "Tribal Development Department",
+    "scope": "state",
+    "state": "Maharashtra",
+    "benefits": "Maintenance allowances and applicable additional educational allowances.",
+    "official_url": "https://mahadbt.maharashtra.gov.in/",
+    "application_url": "https://mahadbt.maharashtra.gov.in/",
+    "sources": [
+      {
+        "data_source_id": "mahadbt",
+        "source_name": "MahaDBT - Tribal Development Scholarship",
+        "source_url": "https://www.mahadbt.maharashtra.gov.in/SchemeData/SchemeData?str=E9DDFA703C38E51A668ED132B54E2162E54C475F826D85C79DA948301E5F7772"
+      }
+    ]
+  }
+]
