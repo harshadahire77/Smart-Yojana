@@ -56,3 +56,7 @@ class ProfileUpdate(BaseModel):
     preferred_language: Literal[
         "en", "hi", "mr"
     ] = "en"
+
+    interest: Optional[str] = Field(
+        default=None, max_length=100
+    )
