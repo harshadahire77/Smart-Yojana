@@ -1,4 +1,4 @@
-import React,{useMemo,useState} from 'react';import {Link,useNavigate,useParams,useSearchParams} from 'react-router-dom';import {Search,ArrowRight,ArrowLeft,Bookmark,FileCheck,UserRound,CheckCircle2,SlidersHorizontal,Send,ExternalLink,LayoutGrid,List,Plus,MessageCircle,Copy} from 'lucide-react';import toast from 'react-hot-toast';import {categories} from '../data/schemes';import {PageTitle,SchemeCard,Notice,Empty,Status} from '../components/UI';import {request} from '../services/api';
+import React,{useMemo,useState,useEffect,useRef} from 'react';import {Link,useNavigate,useParams,useSearchParams} from 'react-router-dom';import {Search,ArrowRight,ArrowLeft,Bookmark,FileCheck,UserRound,CheckCircle2,SlidersHorizontal,Send,ExternalLink,LayoutGrid,List,Plus,MessageCircle,Copy} from 'lucide-react';import toast from 'react-hot-toast';import {categories} from '../data/schemes';import {PageTitle,SchemeCard,Notice,Empty,Status} from '../components/UI';import {request} from '../services/api';
 import {useSchemeDetails} from '../services/useSchemes';
 import {safeUrl,matchSchemes} from '../services/schemeApi';
 function CatalogueStatus({catalog}) {
@@ -210,7 +210,141 @@ export function Eligibility({catalog, getToken}) {
     </section>}
   </>;
 }
-export function Documents(){return <><PageTitle eyebrow="PREPARE YOUR NEXT STEP" title="Document checklist" description="Verified scheme-specific document checklists are not available yet."/><Notice>Check the official application portal for required documents. Do not upload identity documents here.</Notice><Link to="/schemes" className="button primary">Browse schemes <ArrowRight size={17}/></Link></>}
+export function Documents({ catalog, getToken, cloudProfile }) {
+  const [schemeId, setSchemeId] = useState('');
+  const selected = catalog.schemes.find(s => s.id === schemeId);
+
+  return <>
+    <PageTitle eyebrow="PREPARE YOUR NEXT STEP" title="Document checklist"
+      description="Prepare the known requirements for a government scheme and save your progress." />
+    <Notice>Do not enter or upload Aadhaar numbers, bank details or documents. Checklist progress is self-reported and does not establish eligibility or government approval.</Notice>
+    {!cloudProfile ? <div className="panel"><p>Sign in with a configured Clerk account to save checklist progress.</p><Link className="button primary" to="/sign-in">Sign in <ArrowRight size={17}/></Link></div> : <>
+      <CatalogueStatus catalog={catalog}/>
+      {catalog.status === 'ready' && <>
+        <div className="panel">
+          <label htmlFor="document-scheme">Select a government scheme</label>
+          <select id="document-scheme" value={selected ? schemeId : ''} onChange={e => setSchemeId(e.target.value)}>
+            <option value="">Choose a scheme</option>
+            {catalog.schemes.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+          {!catalog.schemes.length && <p>No published schemes are available.</p>}
+        </div>
+        {selected && <DocumentChecklist key={selected.id} scheme={selected} getToken={getToken}/>}
+      </>}
+    </>}
+  </>;
+}
+
+function DocumentChecklist({ scheme, getToken }) {
+  const [state, setState] = useState({ status: 'loading', data: null });
+  const [revision, setRevision] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const tokenRef = useRef(getToken);
+  const activeRef = useRef(false);
+  const busyRef = useRef(false);
+  const base = '/api/documents/' + encodeURIComponent(scheme.id);
+
+  useEffect(() => { tokenRef.current = getToken; }, [getToken]);
+  useEffect(() => {
+    activeRef.current = true;
+    return () => { activeRef.current = false; };
+  }, []);
+
+  async function call(path, method = 'get', body) {
+    const token = await tokenRef.current();
+    if (!token) throw new Error('Sign in required');
+    const data = await request(path, { token, method, data: body });
+    if (data?.success !== true || data.scheme_id !== scheme.id ||
+        !Array.isArray(data.documents) || !data.progress ||
+        !data.documents.every(d => typeof d.id === 'string' && typeof d.document_name === 'string' && typeof d.completed === 'boolean') ||
+        !(data.progress.percentage === null || (Number.isFinite(data.progress.percentage) && data.progress.percentage >= 0 && data.progress.percentage <= 100))) {
+      throw new Error('Unexpected checklist response');
+    }
+    return data;
+  }
+
+  function errorMessage(err) {
+    if (err.response?.status === 401 || err.message === 'Sign in required') return 'Please sign in again.';
+    if (err.response?.status === 409) return 'Create your citizen profile before saving checklist progress.';
+    if (err.response?.status === 404) return 'This scheme or document is no longer available.';
+    return 'Could not access checklist progress. Check the backend and retry.';
+  }
+
+  useEffect(() => {
+    let current = true;
+    setState({ status: 'loading', data: null });
+    setError('');
+    call(base).then(data => {
+      if (current) setState({ status: 'ready', data });
+    }).catch(err => {
+      if (current) {
+        setState({ status: 'error', data: null });
+        setError(errorMessage(err));
+      }
+    });
+    return () => { current = false; };
+  }, [base, revision]);
+
+  async function mutate(path, method, body) {
+    if (busyRef.current || state.status !== 'ready') return;
+    busyRef.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const data = await call(path, method, body);
+      if (activeRef.current) setState({ status: 'ready', data });
+    } catch (err) {
+      if (activeRef.current) {
+        // The request might have succeeded before a network error.
+        // Require a fresh read rather than showing potentially stale progress.
+        setState({ status: 'error', data: null });
+        setError(errorMessage(err));
+      }
+    } finally {
+      busyRef.current = false;
+      if (activeRef.current) setBusy(false);
+    }
+  }
+
+  const official = safeUrl(scheme.official_url);
+  const data = state.data;
+  const progress = data?.progress;
+
+  return <section className="panel" aria-busy={busy || state.status === 'loading'}>
+    <h2>{scheme.name}</h2>
+    {state.status === 'loading' && <p role="status">Loading document checklist…</p>}
+    {state.status === 'error' && <><p role="alert">{error}</p><button className="button secondary" disabled={busy} onClick={() => setRevision(n => n + 1)}>Retry checklist</button>{' '}<Link to="/profile">My profile</Link></>}
+    {state.status === 'ready' && <>
+      {!data.documents.length ? <Notice>No reviewed checklist items are available for this scheme yet. Consult its official portal for requirements.</Notice> : <>
+        <div className="card-top">
+          <h3>Known document readiness</h3>
+          <strong>{progress.percentage === null ? 'Not available' : `${progress.percentage}%`}</strong>
+        </div>
+        {progress.percentage !== null && <progress aria-label="Known document readiness" value={progress.percentage} max={100} style={{width:'100%'}}/>}
+        <p>{progress.completed_documents} of {progress.required_documents} known required items marked ready.</p>
+        <fieldset disabled={busy} style={{border:0,padding:0,minWidth:0}}>
+          <legend className="eyebrow">PREPARATION CHECKLIST</legend>
+          {data.documents.map(doc => <div key={doc.id}>
+            <label className="check-row">
+              <input type="checkbox" checked={doc.completed} onChange={e => mutate(base + '/' + encodeURIComponent(doc.id), 'put', {completed:e.target.checked})}/>
+              <span>{doc.document_name} ({doc.is_required ? 'Required' : 'Optional'})</span>
+            </label>
+            {doc.description && <p className="muted">{doc.description}</p>}
+          </div>)}
+        </fieldset>
+        <button className="button secondary" disabled={busy} onClick={() => {
+          if (window.confirm('Reset the checklist for this scheme?')) mutate(base + '/progress', 'delete');
+        }}>Reset checklist</button>
+        {busy && <p role="status">Saving progress…</p>}
+        <p className="muted" aria-live="polite">{progress.checklist_complete ? 'All known required items are marked ready.' : 'Mark items ready as you prepare them.'} Full requirements may not yet be recorded.</p>
+      </>}
+      <Notice>{data.disclaimer || 'This is a partial preparation checklist, not an eligibility decision.'}</Notice>
+    </>}
+    {official && <a className="button secondary" href={official} target="_blank" rel="noreferrer">Official scheme information <ExternalLink size={16}/></a>}
+  </section>;
+}
+
 export function Saved({catalog,saved,onSave,savedStatus,cloudProfile}) {
   const rows = catalog.schemes.filter(s => saved.includes(s.id));
   const unavailable = saved.filter(id => !catalog.schemes.some(s => s.id === id));
