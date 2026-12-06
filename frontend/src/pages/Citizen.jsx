@@ -1,6 +1,6 @@
-import React,{useMemo,useState,useEffect,useRef} from 'react';import {Link,useNavigate,useParams,useSearchParams} from 'react-router-dom';import {Search,ArrowRight,ArrowLeft,Bookmark,FileCheck,UserRound,CheckCircle2,SlidersHorizontal,Send,ExternalLink,LayoutGrid,List,Plus,MessageCircle,Copy} from 'lucide-react';import toast from 'react-hot-toast';import {categories} from '../data/schemes';import {PageTitle,SchemeCard,Notice,Empty,Status} from '../components/UI';import {request} from '../services/api';
+import React,{useMemo,useState,useEffect,useRef} from 'react';import {Link,useNavigate,useParams,useSearchParams} from 'react-router-dom';import {Search,ArrowRight,ArrowLeft,Bookmark,FileCheck,UserRound,CheckCircle2,SlidersHorizontal,Send,ExternalLink,LayoutGrid,List,Plus,MessageCircle,Copy} from 'lucide-react';import toast from 'react-hot-toast';import {categories} from '../data/schemes';import {PageTitle,SchemeCard,Notice,Empty,Status} from '../components/UI';import {api, request} from '../services/api';
 import {useSchemeDetails} from '../services/useSchemes';
-import {safeUrl,matchSchemes} from '../services/schemeApi';
+import {safeUrl} from '../services/schemeApi';
 function CatalogueStatus({catalog}) {
   if (catalog.status === 'loading') return <div className="panel" role="status">Loading government schemes…</div>;
   if (catalog.status === 'error') return <div className="panel"><p role="alert">Could not load government schemes. Check that FastAPI is running.</p><button className="button secondary" onClick={catalog.retry}>Retry</button></div>;
@@ -86,18 +86,134 @@ function ProfileWizard({profile, setProfile, cloudProfile, catalog}) {
   </div></div>;
 }
 
-export function Dashboard({profile,saved,onSave,completion,profileStatus,retryProfile,cloudProfile,catalog,savedStatus}) {
-  if(profileStatus!=='ready')return <><PageTitle eyebrow="YOUR CITIZEN SPACE" title="Welcome to Smart Yojana" description="A clearer path to exploring public benefits."/><ProfileStatus status={profileStatus} retry={retryProfile}/></>;
-  const matching=matchSchemes(catalog.schemes,profile), count=completion.completed_fields,total=completion.total_fields;
-  return <><PageTitle eyebrow="YOUR CITIZEN SPACE" title="Welcome to Smart Yojana" description="A clearer path to exploring public benefits." action={<Link to="/onboarding" className="button primary">Update profile <ArrowRight size={17}/></Link>}/><Notice>{cloudProfile?'Your profile and bookmarks are stored in your account.':'Profile answers are held for this visit only.'}</Notice><div className="metric-grid">{[[UserRound,'Profile completion',completion.percentage+'%'],[LayoutGrid,'Interest matches',catalog.status==='ready'?matching.length:'—'],[Bookmark,'Saved schemes',savedStatus==='ready'?saved.length:'—']].map(([Icon,label,v])=><div className="metric panel" key={label}><Icon size={23}/><strong>{v}</strong><span>{label}</span></div>)}</div><div className="panel"><div className="card-top"><h2>Your next step</h2><span className="tag">{count}/{total} profile fields</span></div><p>Explore published schemes based on your interest and state.</p><div className="progress"><span style={{width:completion.percentage+'%'}}/></div><Link className="text-link" to="/onboarding">Update your profile <ArrowRight size={17}/></Link></div><h2>Suggested for you</h2><CatalogueStatus catalog={catalog}/>{catalog.status==='ready'&&(matching.length?<SchemeGrid rows={matching.slice(0,6)} saved={saved} onSave={onSave}/>:<Empty title={profile.interest?'No matching published schemes':'Choose your interests'}>Try another category or explore the directory.</Empty>)}</>
+// Fetch the current citizen's ranked recommendations; never cache them in browser storage.
+function useMLRecommendations({profile, profileStatus, cloudProfile, getToken}) {
+  const [revision, setRevision] = useState(0);
+  const [remote, setRemote] = useState({key: null, status: 'loading', data: null});
+  const tokenRef = useRef(getToken);
+  useEffect(() => { tokenRef.current = getToken; }, [getToken]);
+  const key = JSON.stringify([profile?.interest, profile?.occupation, profile?.education, profile?.state, revision]);
+  const enabled = cloudProfile && profileStatus === 'ready';
+
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    const active = () => !controller.signal.aborted;
+    setRemote({key, status: 'loading', data: null});
+    async function load() {
+      try {
+        const token = await tokenRef.current();
+        if (!active()) return;
+        if (!token) {
+          setRemote({key, status: 'sign_in', data: null});
+          return;
+        }
+        const {data} = await api.get('/api/recommendations', {
+          params: {limit: 10},
+          headers: {Authorization: `Bearer ${token}`},
+          signal: controller.signal,
+        });
+        if (!active()) return;
+        if (data?.success !== true ||
+            !['ready', 'no_matches', 'profile_required'].includes(data.status) ||
+            !Array.isArray(data.recommendations) ||
+            data.total !== data.recommendations.length ||
+            (data.status === 'ready') !== (data.recommendations.length > 0) ||
+            !data.recommendations.every(item =>
+              item && typeof item.scheme?.id === 'string' &&
+              typeof item.scheme.name === 'string' &&
+              typeof item.scheme.category === 'string' &&
+              item.scheme.is_active === true && item.scheme.is_verified === true &&
+              Number.isFinite(item.relevance_score) &&
+              item.relevance_score >= 0 && item.relevance_score <= 100 &&
+              Array.isArray(item.reasons) && item.reasons.every(reason => typeof reason === 'string'))) {
+          throw new Error('Invalid recommendation response');
+        }
+        setRemote({key, status: data.status, data});
+      } catch (error) {
+        if (active()) setRemote({key, status: error.response?.status === 401 ? 'sign_in' : 'error', data: null});
+      }
+    }
+    load();
+    return () => controller.abort();
+  }, [enabled, key]);
+
+  const current = !cloudProfile ? {status: 'demo', data: null} :
+    enabled && remote.key === key ? remote : {status: 'loading', data: null};
+  return {...current, retry: () => setRevision(old => old + 1)};
 }
-export function Recommendations({profile,saved,onSave,profileStatus,retryProfile,catalog}) {
-  if(profileStatus!=='ready')return <ProfileStatus status={profileStatus} retry={retryProfile}/>;
-  const matching=matchSchemes(catalog.schemes,profile);
-  return <><PageTitle eyebrow="PERSONALIZED DISCOVERY" title="Your recommendations" description="Published schemes matching your chosen interest and state."/><Notice>These are discovery matches, not eligibility decisions. Check all official requirements before applying.</Notice><CatalogueStatus catalog={catalog}/>{catalog.status==='ready'&&(matching.length?<SchemeGrid rows={matching} saved={saved} onSave={onSave}/>:<Empty title={profile.interest?'No matching published schemes':'Choose your area of interest'}>Update your profile or browse the directory. <Link to="/onboarding">Update profile</Link></Empty>)}</>
+
+function MLRecommendationCard({item, saved, onSave, savedStatus}) {
+  const s = item.scheme;
+  const score = item.relevance_score;
+  const isSaved = saved.includes(s.id);
+  const encodedId = encodeURIComponent(s.id);
+  return <article className="scheme-card">
+    <div className="card-top">
+      <span className="tag">{s.category}</span>
+      <button type="button" className="icon-btn" aria-label={isSaved ? 'Remove bookmark' : 'Save scheme'}
+        aria-pressed={isSaved} disabled={savedStatus !== 'ready'} onClick={() => onSave(s.id)}>
+        <Bookmark size={19} fill={isSaved ? 'currentColor' : 'none'}/>
+      </button>
+    </div>
+    <small className="muted">{s.scope === 'central' ? 'Central' : s.state || 'State'} • Published record</small>
+    <h3>{s.name}</h3>
+    <p>{s.description}</p>
+    <div className="card-top"><span>Profile relevance</span><strong>{score.toFixed(2)}/100</strong></div>
+    <div className="progress" role="progressbar" aria-label="Profile relevance" aria-valuemin={0} aria-valuemax={100} aria-valuenow={score}>
+      <span style={{width: `${score}%`}}/>
+    </div>
+    <h4>Why recommended?</h4>
+    <ul>{item.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul>
+    <p className="muted">Eligibility not checked. This score is not an approval probability.</p>
+    <div className="actions" style={{flexWrap: 'wrap'}}>
+      <Link className="text-link" to={`/schemes/${encodedId}`}>View details <ArrowRight size={15}/></Link>
+      <Link className="button secondary" to={`/eligibility?scheme=${encodedId}`}>Check eligibility</Link>
+    </div>
+  </article>;
 }
+
+function MLRecommendationResults({recommendation, saved, onSave, savedStatus, maxItems = 10}) {
+  const {status, data, retry} = recommendation;
+  if (status === 'loading') return <div className="panel" role="status">Finding relevant government schemes…</div>;
+  if (status === 'error') return <div className="panel"><p role="alert">Could not load recommendations. Check the backend connection and try again.</p><button className="button secondary" onClick={retry}>Retry recommendations</button></div>;
+  if (status === 'sign_in' || status === 'demo') return <div className="panel"><p>Sign in with a configured Clerk account to receive personalized ML recommendations.</p><Link className="button primary" to="/sign-in">Sign in <ArrowRight size={17}/></Link></div>;
+  if (status === 'profile_required') return <Empty title="Add your profile interests">{data.message || 'Add your interests, occupation or education.'} <Link to="/onboarding">Update profile</Link></Empty>;
+  if (status === 'no_matches') return <Empty title="No matching published schemes">Try updating your profile or browse all published schemes. <Link to="/onboarding">Update profile</Link></Empty>;
+  return <>
+    <div className="card-top result-count"><span>Showing {Math.min(maxItems, data.total)} of {data.total} returned recommendations</span><button type="button" className="text-link" onClick={retry}>Refresh results</button></div>
+    <div className="scheme-grid">{data.recommendations.slice(0, maxItems).map(item => <MLRecommendationCard key={item.scheme.id} item={item} saved={saved} onSave={onSave} savedStatus={savedStatus}/>)}</div>
+    <p className="muted">Model: {data.model_version || 'Content-based ranking'} · {data.disclaimer || 'Relevance is not eligibility. Verify official requirements.'}</p>
+  </>;
+}
+
+export function Dashboard({profile,saved,onSave,completion,profileStatus,retryProfile,cloudProfile,savedStatus,getToken}) {
+  const recommendation = useMLRecommendations({profile,profileStatus,cloudProfile,getToken});
+  if (profileStatus !== 'ready') return <><PageTitle eyebrow="YOUR CITIZEN SPACE" title="Welcome to Smart Yojana" description="A clearer path to exploring public benefits."/><ProfileStatus status={profileStatus} retry={retryProfile}/></>;
+  const count = completion.completed_fields, total = completion.total_fields;
+  const recommendationCount = recommendation.data ? recommendation.data.total : '—';
+  return <>
+    <PageTitle eyebrow="YOUR CITIZEN SPACE" title="Welcome to Smart Yojana" description="A clearer path to exploring public benefits." action={<Link to="/onboarding" className="button primary">Update profile <ArrowRight size={17}/></Link>}/>
+    <Notice>{cloudProfile ? 'Your profile and bookmarks are stored in your account.' : 'Profile answers are held for this visit only.'}</Notice>
+    <div className="metric-grid">{[[UserRound,'Profile completion',completion.percentage+'%'],[LayoutGrid,'Recommendations (up to 10)',recommendationCount],[Bookmark,'Saved schemes',savedStatus==='ready'?saved.length:'—']].map(([Icon,label,v])=><div className="metric panel" key={label}><Icon size={23}/><strong>{v}</strong><span>{label}</span></div>)}</div>
+    <div className="panel"><div className="card-top"><h2>Your next step</h2><span className="tag">{count}/{total} profile fields</span></div><p>Improve personalized discovery by updating your profile.</p><div className="progress"><span style={{width:completion.percentage+'%'}}/></div><Link className="text-link" to="/onboarding">Update your profile <ArrowRight size={17}/></Link></div>
+    <div className="card-top"><h2>Suggested for you</h2><Link className="text-link" to="/recommendations">View recommendations <ArrowRight size={17}/></Link></div>
+    <MLRecommendationResults recommendation={recommendation} saved={saved} onSave={onSave} savedStatus={savedStatus} maxItems={3}/>
+  </>;
+}
+
+export function Recommendations({profile,saved,onSave,profileStatus,retryProfile,cloudProfile,savedStatus,getToken}) {
+  const recommendation = useMLRecommendations({profile,profileStatus,cloudProfile,getToken});
+  return <>
+    <PageTitle eyebrow="PERSONALIZED DISCOVERY" title="Your recommendations" description="Discover published schemes ranked by relevance to your saved interests, occupation and education." action={<Link to="/onboarding" className="button secondary">Update profile <ArrowRight size={17}/></Link>}/>
+    <Notice>Recommendation scores measure profile relevance, not eligibility or probability of government approval. Check official requirements before applying.</Notice>
+    {profileStatus !== 'ready' ? <ProfileStatus status={profileStatus} retry={retryProfile}/> : <MLRecommendationResults recommendation={recommendation} saved={saved} onSave={onSave} savedStatus={savedStatus}/>}
+  </>;
+}
+
 export function Eligibility({catalog, getToken}) {
-  const [schemeId, setSchemeId] = useState('');
+  const [params] = useSearchParams();
+  const [schemeId, setSchemeId] = useState(() => params.get('scheme') || '');
   const [income, setIncome] = useState('');
   const [land, setLand] = useState('');
   const [result, setResult] = useState(null);
