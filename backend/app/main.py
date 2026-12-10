@@ -10,7 +10,13 @@ from app.routes.schemes import router as schemes_router
 from app.routes.eligibility import router as eligibility_router
 from app.routes.saved_schemes import router as saved_schemes_router
 from app.routes.documents import router as documents_router
+from app.routes.recommendations import router as recommendations_router
+from app.routes.search import router as search_router
 
+
+# ==========================================
+# FASTAPI APPLICATION
+# ==========================================
 
 app = FastAPI(
 
@@ -18,17 +24,19 @@ app = FastAPI(
 
     description=(
         "AI-powered government scheme discovery, "
-        "personalized recommendations, "
+        "ML recommendations, natural language search, "
         "eligibility checking, saved schemes, "
         "document checklists and citizen assistance."
     ),
 
-    version="1.3.0",
+    version="1.5.0",
 
 )
 
 
-# CORS configuration
+# ==========================================
+# CORS CONFIGURATION
+# ==========================================
 
 app.add_middleware(
 
@@ -45,7 +53,9 @@ app.add_middleware(
 )
 
 
-# API routers
+# ==========================================
+# API ROUTERS
+# ==========================================
 
 app.include_router(auth_router)
 
@@ -59,8 +69,14 @@ app.include_router(saved_schemes_router)
 
 app.include_router(documents_router)
 
+app.include_router(recommendations_router)
 
-# Root endpoint
+app.include_router(search_router)
+
+
+# ==========================================
+# ROOT ENDPOINT
+# ==========================================
 
 @app.get("/", tags=["General"])
 def root():
@@ -73,14 +89,16 @@ def root():
 
         "problem_statement": "GT04",
 
-        "version": "1.3.0",
+        "version": "1.5.0",
 
         "status": "running",
 
     }
 
 
-# Health check
+# ==========================================
+# HEALTH CHECK
+# ==========================================
 
 @app.get("/api/health", tags=["Health"])
 def health_check():
