@@ -12,6 +12,8 @@ from app.routes.saved_schemes import router as saved_schemes_router
 from app.routes.documents import router as documents_router
 from app.routes.recommendations import router as recommendations_router
 from app.routes.search import router as search_router
+from app.routes.semantic_search import router as semantic_search_router
+from app.routes.vector_search import router as vector_search_router
 
 
 # ==========================================
@@ -24,12 +26,14 @@ app = FastAPI(
 
     description=(
         "AI-powered government scheme discovery, "
-        "ML recommendations, natural language search, "
+        "ML recommendations, hybrid NLP search, "
+        "multilingual semantic search, "
+        "Supabase pgvector retrieval, "
         "eligibility checking, saved schemes, "
         "document checklists and citizen assistance."
     ),
 
-    version="1.5.0",
+    version="1.7.0",
 
 )
 
@@ -73,6 +77,10 @@ app.include_router(recommendations_router)
 
 app.include_router(search_router)
 
+app.include_router(semantic_search_router)
+
+app.include_router(vector_search_router)
+
 
 # ==========================================
 # ROOT ENDPOINT
@@ -89,7 +97,7 @@ def root():
 
         "problem_statement": "GT04",
 
-        "version": "1.5.0",
+        "version": "1.7.0",
 
         "status": "running",
 
