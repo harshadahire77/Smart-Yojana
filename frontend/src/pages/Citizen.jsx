@@ -7,17 +7,139 @@ function CatalogueStatus({catalog}) {
   return null;
 }
 function SchemeGrid({rows,saved,onSave,list=false}) {return <div className={`scheme-grid ${list?'list-view':''}`}>{rows.map(s=><SchemeCard key={s.id} scheme={s} saved={saved.includes(s.id)} onSave={onSave}/>)}</div>}
-export function Directory({catalog,saved,onSave}) {
-  const [params,setParams]=useSearchParams();
-  const q=params.get('q')||'',cat=params.get('category')||'',scope=params.get('scope')||'';
-  const [list,setList]=useState(false),[filters,setFilters]=useState(false),[sort,setSort]=useState('default');
-  const [page,setPage]=useState(1);
-  function update(k,v){const p=new URLSearchParams(params);v?p.set(k,v):p.delete(k);setParams(p);setPage(1)}
-  const results=catalog.schemes.filter(s=>(!cat||s.category===cat)&&(!scope||s.scope===scope)&&`${s.name} ${s.category} ${s.description||''}`.toLowerCase().includes(q.trim().toLowerCase()));
-  if(sort==='name')results.sort((a,b)=>a.name.localeCompare(b.name));
-  const pages=Math.max(1,Math.ceil(results.length/12)),current=Math.min(page,pages);
-  return <div className="wrap section"><PageTitle eyebrow="DISCOVER" title="Explore schemes" description="Find opportunities by category, keyword or level of government."/><Notice>Published scheme records from official sources. Confirm current requirements and application availability before applying.</Notice><div className="directory"><aside className={`filters ${filters?'open':''}`}><div className="card-top"><h3>Filters</h3><button className="text-link" onClick={()=>{setParams({});setPage(1)}}>Clear all</button></div><label>Category<select value={cat} onChange={e=>update('category',e.target.value)}><option value="">All categories</option>{[...new Set([...catalog.categories,...(cat?[cat]:[])])].map(x=><option key={x}>{x}</option>)}</select></label><label>Government level<select value={scope} onChange={e=>update('scope',e.target.value)}><option value="">All levels</option><option value="central">Central</option><option value="state">State</option></select></label></aside><div><div className="search-tools"><div className="field-search"><Search size={19}/><input aria-label="Search scheme directory" value={q} onChange={e=>update('q',e.target.value)} placeholder="Search schemes"/></div><button className="icon-btn filter-toggle" aria-label="Toggle filters" onClick={()=>setFilters(!filters)}><SlidersHorizontal/></button><button className="icon-btn" aria-label="Toggle list view" aria-pressed={list} onClick={()=>setList(!list)}>{list?<LayoutGrid/>:<List/>}</button></div><CatalogueStatus catalog={catalog}/>{catalog.status==='ready'&&<><div className="card-top result-count"><span>{results.length} government schemes</span><select aria-label="Sort schemes" value={sort} onChange={e=>{setSort(e.target.value);setPage(1)}}><option value="default">Default order</option><option value="name">Name A–Z</option></select></div>{results.length?<><SchemeGrid rows={results.slice((current-1)*12,current*12)} saved={saved} onSave={onSave} list={list}/>{pages>1&&<div className="card-top"><button className="button secondary" disabled={current===1} onClick={()=>setPage(current-1)}>Previous</button><span>Page {current} of {pages}</span><button className="button secondary" disabled={current===pages} onClick={()=>setPage(current+1)}>Next</button></div>}</>:<Empty title="No matching schemes">Try a different search or remove a filter.</Empty>}</>}</div></div></div>
+// Public NLP search; abort superseded requests and never present stale results.
+function useDirectorySearch(query, state) {
+  const [revision, setRevision] = useState(0);
+  const [remote, setRemote] = useState({key: null, status: 'loading', data: null});
+  const key = JSON.stringify([query, state, revision]);
+  const valid = query.length >= 2 && query.length <= 200;
+  useEffect(() => {
+    if (!valid) return;
+    const controller = new AbortController();
+    setRemote({key, status: 'loading', data: null});
+    async function load() {
+      try {
+        const {data} = await api.get('/api/search', {
+          params: {q: query, ...(state ? {state} : {}), limit: 50},
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        if (data?.success !== true || !['ready', 'no_matches'].includes(data.status) ||
+            !Array.isArray(data.results) || data.total !== data.results.length ||
+            (data.status === 'ready') !== (data.results.length > 0) ||
+            !data.results.every(item => item && typeof item.scheme?.id === 'string' &&
+              typeof item.scheme.name === 'string' && typeof item.scheme.category === 'string' &&
+              item.scheme.is_active === true && item.scheme.is_verified === true &&
+              Number.isFinite(item.relevance_score) && item.relevance_score >= 0 && item.relevance_score <= 100 &&
+              Array.isArray(item.matched_terms) && item.matched_terms.every(t => typeof t === 'string'))) {
+          throw new Error('Invalid search response');
+        }
+        setRemote({key, status: 'ready', data});
+      } catch (error) {
+        if (!controller.signal.aborted) setRemote({key, status: 'error', data: null});
+      }
+    }
+    load();
+    return () => controller.abort();
+  }, [query, state, key, valid]);
+  const current = !query ? {status: 'idle', data: null} : !valid ? {status: 'invalid', data: null} :
+    remote.key === key ? remote : {status: 'loading', data: null};
+  return {...current, retry: () => setRevision(v => v + 1)};
 }
+
+export function Directory({catalog, saved, onSave}) {
+  const [params, setParams] = useSearchParams();
+  const q = (params.get('q') || '').trim();
+  const cat = params.get('category') || '';
+  const scope = params.get('scope') || '';
+  const state = params.get('state') || '';
+  const [draft, setDraft] = useState(q);
+  const [list, setList] = useState(false);
+  const [filters, setFilters] = useState(false);
+  const [sort, setSort] = useState('default');
+  const [page, setPage] = useState(1);
+  const search = useDirectorySearch(q, state);
+  useEffect(() => { setDraft(q); }, [q]);
+  useEffect(() => { setPage(1); }, [q, cat, scope, state, sort]);
+
+  function update(k, v) {
+    const p = new URLSearchParams(params);
+    v ? p.set(k, v) : p.delete(k);
+    setParams(p);
+    setPage(1);
+  }
+  function submit(e) {
+    e.preventDefault();
+    const value = draft.trim();
+    if (value && value.length < 2) return;
+    if (value === q && value) search.retry();
+    else update('q', value);
+  }
+  function clearAll() {
+    setDraft(''); setParams({}); setPage(1); setSort('default');
+  }
+  const searching = Boolean(q);
+  const source = searching ? (search.data?.results || []) : catalog.schemes.map(scheme => ({scheme}));
+  const results = source.filter(({scheme: s}) =>
+    (!cat || s.category === cat) && (!scope || s.scope === scope) &&
+    (!state || s.scope === 'central' || (s.state || '').trim().toLowerCase() === state.trim().toLowerCase()));
+  if (sort === 'name') results.sort((a,b) => a.scheme.name.localeCompare(b.scheme.name));
+  const pages = Math.max(1, Math.ceil(results.length / 12));
+  const current = Math.min(page, pages);
+  const ready = searching ? search.status === 'ready' : catalog.status === 'ready';
+  const categoryOptions = [...new Set([...catalog.categories, ...source.map(x => x.scheme.category), ...(cat ? [cat] : [])])].sort();
+
+  return <div className="wrap section">
+    <PageTitle eyebrow="DISCOVER" title="Explore schemes" description="Describe your needs in ordinary words, or browse government schemes by category and location."/>
+    <Notice>Search ranks published scheme information by relevance, not eligibility. Confirm current requirements with official sources. Do not include private identity or financial details in your search.</Notice>
+    <div className="directory">
+      <aside className={`filters ${filters ? 'open' : ''}`}>
+        <div className="card-top"><h3>Filters</h3><button className="text-link" onClick={clearAll}>Clear all</button></div>
+        <label>Category<select value={cat} onChange={e => update('category', e.target.value)}><option value="">All categories</option>{categoryOptions.map(x => <option key={x}>{x}</option>)}</select></label>
+        <label>Government level<select value={scope} onChange={e => update('scope', e.target.value)}><option value="">All levels</option><option value="central">Central</option><option value="state">State</option></select></label>
+        <label>State or union territory<select value={state} onChange={e => update('state', e.target.value)}><option value="">All states</option>{[...new Set([...states, ...(state ? [state] : [])])].map(x => <option key={x}>{x}</option>)}</select></label>
+        <p className="muted">State selection includes central schemes unless you select State only.</p>
+      </aside>
+      <div>
+        <form className="search-tools" onSubmit={submit}>
+          <div className="field-search"><Search size={19}/><input aria-label="Natural-language scheme search" value={draft} maxLength={200} onChange={e => setDraft(e.target.value)} placeholder="e.g. Financial assistance for farmers"/></div>
+          <button type="submit" className="button primary" disabled={draft.trim().length === 1}>Search</button>
+          <button type="button" className="icon-btn filter-toggle" aria-label="Toggle filters" aria-expanded={filters} onClick={() => setFilters(!filters)}><SlidersHorizontal/></button>
+          <button type="button" className="icon-btn" aria-label="Toggle list view" aria-pressed={list} onClick={() => setList(!list)}>{list ? <LayoutGrid/> : <List/>}</button>
+        </form>
+        <div className="suggestions" aria-label="Example searches">
+          {['Scholarships for college students', 'Financial assistance for farmers', 'Skill development for artisans'].map(example => <button key={example} type="button" onClick={() => {setDraft(example); update('q', example);}}>{example}</button>)}
+          {searching && <button type="button" onClick={() => {setDraft(''); update('q','');}}>Clear search</button>}
+        </div>
+        {!searching && <CatalogueStatus catalog={catalog}/>}
+        {searching && search.status === 'loading' && <div className="panel" role="status">Searching published government schemes…</div>}
+        {searching && search.status === 'invalid' && <div className="panel" role="alert">Enter a search query between 2 and 200 characters.</div>}
+        {searching && search.status === 'error' && <div className="panel"><p role="alert">Search is unavailable. Check that FastAPI is running, then retry.</p><button className="button secondary" onClick={search.retry}>Retry search</button></div>}
+        {ready && <>
+          {searching && <div className="panel"><p className="eyebrow">NATURAL-LANGUAGE SEARCH</p><p>Results for <strong>{q}</strong></p>{search.data.detected_intent && <p>Detected category: {search.data.detected_intent}</p>}<p className="muted">Model: {search.data.model_version || 'NLP search'}. Showing up to 50 ranked matches before category and level filters. Relevance is not eligibility.</p></div>}
+          <div className="card-top result-count"><span role="status">{results.length} government schemes</span><select aria-label="Sort schemes" value={sort} onChange={e => setSort(e.target.value)}><option value="default">{searching ? 'Most relevant' : 'Default order'}</option><option value="name">Name A–Z</option></select></div>
+          {results.length ? <>
+            {searching ? <div className={`scheme-grid ${list ? 'list-view' : ''}`}>
+              {results.slice((current-1)*12,current*12).map(item => <div key={item.scheme.id}>
+                <SchemeCard scheme={item.scheme} saved={saved.includes(item.scheme.id)} onSave={onSave}/>
+                <div className="panel">
+                  <div className="card-top"><strong>Search relevance</strong><strong>{item.relevance_score.toFixed(2)}/100</strong></div>
+                  <div className="progress" role="progressbar" aria-label="Search relevance" aria-valuemin={0} aria-valuemax={100} aria-valuenow={item.relevance_score}><span style={{width: `${item.relevance_score}%`}}/></div>
+                  {item.intent_match === true && <p className="muted">Matches your detected search category.</p>}
+                  {item.matched_terms.length > 0 && <p className="muted">Matched terms: {item.matched_terms.join(', ')}</p>}
+                  <p className="muted">Eligibility not checked.</p>
+                  <Link className="text-link" to={`/eligibility?scheme=${encodeURIComponent(item.scheme.id)}`}>Check eligibility <ArrowRight size={17}/></Link>
+                </div>
+              </div>)}
+            </div> : <SchemeGrid rows={results.slice((current-1)*12,current*12).map(x => x.scheme)} saved={saved} onSave={onSave} list={list}/>}
+            {pages > 1 && <div className="card-top"><button className="button secondary" disabled={current===1} onClick={() => setPage(current-1)}>Previous</button><span>Page {current} of {pages}</span><button className="button secondary" disabled={current===pages} onClick={() => setPage(current+1)}>Next</button></div>}
+          </> : <div className="panel"><h3>No matching schemes</h3><p>Try different search terms or remove a filter. No results does not mean you are ineligible for government schemes.</p><button className="button secondary" onClick={clearAll}>Clear search and filters</button></div>}
+        </>}
+      </div>
+    </div>
+  </div>;
+}
+
 export function Details({saved,onSave}) {
   const {id}=useParams(); const {scheme:s,status,retry}=useSchemeDetails(id);
   if(status==='missing')return <div className="wrap section"><Empty title="Scheme not found">This record is not currently published.</Empty></div>;
