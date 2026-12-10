@@ -14,6 +14,7 @@ from app.routes.recommendations import router as recommendations_router
 from app.routes.search import router as search_router
 from app.routes.semantic_search import router as semantic_search_router
 from app.routes.vector_search import router as vector_search_router
+from app.routes.hybrid_search import router as hybrid_search_router
 
 
 # ==========================================
@@ -25,15 +26,16 @@ app = FastAPI(
     title="Smart Yojana API",
 
     description=(
+
         "AI-powered government scheme discovery, "
-        "ML recommendations, hybrid NLP search, "
-        "multilingual semantic search, "
-        "Supabase pgvector retrieval, "
-        "eligibility checking, saved schemes, "
-        "document checklists and citizen assistance."
+        "ML recommendations, multilingual semantic "
+        "search, Supabase pgvector retrieval, "
+        "advanced hybrid ranking, eligibility "
+        "checking, saved schemes and citizen assistance."
+
     ),
 
-    version="1.7.0",
+    version="1.8.0",
 
 )
 
@@ -81,6 +83,8 @@ app.include_router(semantic_search_router)
 
 app.include_router(vector_search_router)
 
+app.include_router(hybrid_search_router)
+
 
 # ==========================================
 # ROOT ENDPOINT
@@ -97,7 +101,7 @@ def root():
 
         "problem_statement": "GT04",
 
-        "version": "1.7.0",
+        "version": "1.8.0",
 
         "status": "running",
 
