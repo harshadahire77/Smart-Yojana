@@ -7,7 +7,7 @@ function CatalogueStatus({catalog}) {
   return null;
 }
 function SchemeGrid({rows,saved,onSave,list=false}) {return <div className={`scheme-grid ${list?'list-view':''}`}>{rows.map(s=><SchemeCard key={s.id} scheme={s} saved={saved.includes(s.id)} onSave={onSave}/>)}</div>}
-// Public NLP search; abort superseded requests and never present stale results.
+// Public hybrid search; abort superseded requests and never present stale results.
 function useDirectorySearch(query, state) {
   const [revision, setRevision] = useState(0);
   const [remote, setRemote] = useState({key: null, status: 'loading', data: null});
@@ -19,20 +19,26 @@ function useDirectorySearch(query, state) {
     setRemote({key, status: 'loading', data: null});
     async function load() {
       try {
-        const {data} = await api.get('/api/search', {
+        const {data} = await api.get('/api/search/hybrid', {
           params: {q: query, ...(state ? {state} : {}), limit: 50},
           signal: controller.signal,
+          timeout: 120000,
         });
         if (controller.signal.aborted) return;
-        if (data?.success !== true || !['ready', 'no_matches'].includes(data.status) ||
+        if (data?.success !== true || data.model_version !== 'hybrid-rrf-v1' ||
+            !['ready', 'no_matches'].includes(data.status) ||
+            !['hybrid', 'lexical_fallback'].includes(data.retrieval_mode) ||
+            data.vector_available !== (data.retrieval_mode === 'hybrid') ||
             !Array.isArray(data.results) || data.total !== data.results.length ||
             (data.status === 'ready') !== (data.results.length > 0) ||
             !data.results.every(item => item && typeof item.scheme?.id === 'string' &&
               typeof item.scheme.name === 'string' && typeof item.scheme.category === 'string' &&
               item.scheme.is_active === true && item.scheme.is_verified === true &&
               Number.isFinite(item.relevance_score) && item.relevance_score >= 0 && item.relevance_score <= 100 &&
-              Array.isArray(item.matched_terms) && item.matched_terms.every(t => typeof t === 'string'))) {
-          throw new Error('Invalid search response');
+              ['hybrid', 'lexical', 'semantic'].includes(item.retrieval_source) &&
+              Array.isArray(item.matched_terms) && item.matched_terms.every(t => typeof t === 'string') &&
+              Array.isArray(item.reasons) && item.reasons.every(r => typeof r === 'string'))) {
+          throw new Error('Invalid hybrid search response');
         }
         setRemote({key, status: 'ready', data});
       } catch (error) {
@@ -108,25 +114,41 @@ export function Directory({catalog, saved, onSave}) {
           <button type="button" className="icon-btn" aria-label="Toggle list view" aria-pressed={list} onClick={() => setList(!list)}>{list ? <LayoutGrid/> : <List/>}</button>
         </form>
         <div className="suggestions" aria-label="Example searches">
-          {['Scholarships for college students', 'Financial assistance for farmers', 'Skill development for artisans'].map(example => <button key={example} type="button" onClick={() => {setDraft(example); update('q', example);}}>{example}</button>)}
+          {['Scholarships for college students', 'Financial assistance for farmers', 'Skill development for artisans', 'छात्रों के लिए छात्रवृत्ति', 'शेतकऱ्यांसाठी आर्थिक मदत'].map(example => <button key={example} type="button" onClick={() => {setDraft(example); update('q', example);}}>{example}</button>)}
           {searching && <button type="button" onClick={() => {setDraft(''); update('q','');}}>Clear search</button>}
         </div>
         {!searching && <CatalogueStatus catalog={catalog}/>}
-        {searching && search.status === 'loading' && <div className="panel" role="status">Searching published government schemes…</div>}
+        {searching && search.status === 'loading' && <div className="panel" role="status">Searching published government schemes using hybrid retrieval…</div>}
         {searching && search.status === 'invalid' && <div className="panel" role="alert">Enter a search query between 2 and 200 characters.</div>}
         {searching && search.status === 'error' && <div className="panel"><p role="alert">Search is unavailable. Check that FastAPI is running, then retry.</p><button className="button secondary" onClick={search.retry}>Retry search</button></div>}
         {ready && <>
-          {searching && <div className="panel"><p className="eyebrow">NATURAL-LANGUAGE SEARCH</p><p>Results for <strong>{q}</strong></p>{search.data.detected_intent && <p>Detected category: {search.data.detected_intent}</p>}<p className="muted">Model: {search.data.model_version || 'NLP search'}. Showing up to 50 ranked matches before category and level filters. Relevance is not eligibility.</p></div>}
+          {searching && <div className="panel">
+            <p className="eyebrow">INTELLIGENT HYBRID SEARCH</p>
+            <p>Results for <strong>{q}</strong></p>
+            {search.data.retrieval_mode === 'hybrid' ? (
+              <p><strong>Search mode:</strong> Lexical and semantic retrieval</p>
+            ) : (
+              <p role="status"><strong>Keyword search fallback:</strong>{' '}{search.data.fallback_reason || 'Semantic search is temporarily unavailable. Showing keyword-based results.'}</p>
+            )}
+            {search.data.detected_intent && <p>Detected category: <strong>{search.data.detected_intent}</strong></p>}
+            {search.data.retrieval_mode === 'hybrid' && search.data.accepted_semantic_candidates === 0 && <p className="muted">No semantic candidates met the current similarity threshold.</p>}
+            <p className="muted">Model: {search.data.model_version}. Showing up to 50 ranked matches before category and government-level filters.</p>
+            <p className="muted">Ranking scores indicate relative retrieval order, not eligibility or approval probability.</p>
+          </div>}
           <div className="card-top result-count"><span role="status">{results.length} government schemes</span><select aria-label="Sort schemes" value={sort} onChange={e => setSort(e.target.value)}><option value="default">{searching ? 'Most relevant' : 'Default order'}</option><option value="name">Name A–Z</option></select></div>
           {results.length ? <>
             {searching ? <div className={`scheme-grid ${list ? 'list-view' : ''}`}>
               {results.slice((current-1)*12,current*12).map(item => <div key={item.scheme.id}>
                 <SchemeCard scheme={item.scheme} saved={saved.includes(item.scheme.id)} onSave={onSave}/>
                 <div className="panel">
-                  <div className="card-top"><strong>Search relevance</strong><strong>{item.relevance_score.toFixed(2)}/100</strong></div>
-                  <div className="progress" role="progressbar" aria-label="Search relevance" aria-valuemin={0} aria-valuemax={100} aria-valuenow={item.relevance_score}><span style={{width: `${item.relevance_score}%`}}/></div>
+                  <div className="card-top"><strong>Search ranking score</strong><strong>{item.relevance_score.toFixed(2)}/100</strong></div>
+                  <div className="progress" role="progressbar" aria-label="Search ranking score" aria-valuemin={0} aria-valuemax={100} aria-valuenow={item.relevance_score}><span style={{width: `${item.relevance_score}%`}}/></div>
+                  <p><strong>Retrieved by:</strong>{' '}{item.retrieval_source === 'hybrid' ? 'Keyword and semantic search' : item.retrieval_source === 'semantic' ? 'Semantic search' : 'Keyword search'}</p>
+                  {Number.isFinite(item.lexical_score) && <p className="muted">Lexical score: {item.lexical_score.toFixed(2)}/100</p>}
+                  {Number.isFinite(item.semantic_similarity) && <p className="muted">Semantic cosine similarity: {item.semantic_similarity.toFixed(3)}</p>}
                   {item.intent_match === true && <p className="muted">Matches your detected search category.</p>}
                   {item.matched_terms.length > 0 && <p className="muted">Matched terms: {item.matched_terms.join(', ')}</p>}
+                  {item.reasons.length > 0 && <details><summary>Why this scheme appears</summary><ul>{item.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul></details>}
                   <p className="muted">Eligibility not checked.</p>
                   <Link className="text-link" to={`/eligibility?scheme=${encodeURIComponent(item.scheme.id)}`}>Check eligibility <ArrowRight size={17}/></Link>
                 </div>
